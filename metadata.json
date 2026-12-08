@@ -1,0 +1,6 @@
+{
+  "name": "Project Narmada — Jabalpur River Intelligence",
+  "description": "Data-driven conservation, drain monitoring, and citizen pollution reporting platform for the Narmada River across Jabalpur ghats.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

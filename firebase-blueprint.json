@@ -1,0 +1,383 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated citizen or admin user profile isolated by UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name provided by Firebase Auth or user.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified registration email address.",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "role": {
+          "type": "string",
+          "description": "Workspace access role (user by default; admin only for verified admin).",
+          "enum": ["user", "admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last profile update."
+        }
+      },
+      "required": ["uid", "displayName", "email", "role", "createdAt", "updatedAt"]
+    },
+    "AdminRegistry": {
+      "title": "AdminRegistry",
+      "description": "Privileged admin lookup record keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified admin email address.",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin entry was recorded."
+        }
+      },
+      "required": ["email", "grantedAt"]
+    },
+    "PhotoEvidence": {
+      "title": "PhotoEvidence",
+      "description": "Resized client photo metadata attached to a citizen pollution report.",
+      "type": "object",
+      "properties": {
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "thumbnailDataUrl": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 250000
+        },
+        "ghatTag": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "capturedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "dimensions": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "sizeLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        }
+      },
+      "required": ["fileName", "thumbnailDataUrl", "ghatTag", "capturedAt", "dimensions", "sizeLabel"]
+    },
+    "WasteScanResult": {
+      "title": "WasteScanResult",
+      "description": "Structured AI vision or fallback waste classification metadata.",
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "enum": ["gemini-vision", "demo-fallback"]
+        },
+        "modelLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "wasteType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["High", "Medium", "Low"]
+        },
+        "confidencePct": {
+          "type": "number"
+        },
+        "visualCues": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "recommendedAction": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "escalationNote": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "analyzedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "required": [
+        "source",
+        "modelLabel",
+        "wasteType",
+        "severity",
+        "confidencePct",
+        "visualCues",
+        "recommendedAction",
+        "escalationNote",
+        "analyzedAt"
+      ]
+    },
+    "CitizenReport": {
+      "title": "CitizenReport",
+      "description": "Citizen pollution or drain discharge report tied to an authenticated Firebase user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reporter": {
+          "type": "string",
+          "description": "Citizen name entered on the report form.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "reporterEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Authenticated registration email auto-filled on the report.",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "zoneId": {
+          "type": "string",
+          "enum": ["lamheta", "tilwara", "gwarighat", "saraswati", "bhedaghat"]
+        },
+        "zoneName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "issueType": {
+          "type": "string",
+          "enum": [
+            "Untreated Drain Discharge",
+            "Floating Waste",
+            "Sewer Overflow",
+            "Chemical / Oil Sheen",
+            "Bank Dumping"
+          ]
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["Critical", "High", "Moderate", "Low"]
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Active", "Verified", "Resolved"]
+        },
+        "seenByAdmin": {
+          "type": "boolean"
+        },
+        "seenAt": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "adminNote": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "hasEvidence": {
+          "type": "boolean"
+        },
+        "evidence": {
+          "type": "object",
+          "$ref": "#/entities/PhotoEvidence"
+        },
+        "hasWasteScan": {
+          "type": "boolean"
+        },
+        "wasteScan": {
+          "type": "object",
+          "$ref": "#/entities/WasteScanResult"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "reporter",
+        "reporterEmail",
+        "zoneId",
+        "zoneName",
+        "issueType",
+        "severity",
+        "notes",
+        "status",
+        "seenByAdmin",
+        "hasEvidence",
+        "hasWasteScan",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "Notification sent to a reporting citizen when the Admin sees, verifies, or resolves their report.",
+      "type": "object",
+      "properties": {
+        "recipientUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recipientEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "reportId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "zoneName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "issueType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "titleEn": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "titleHi": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "messageEn": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1500
+        },
+        "messageHi": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1500
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["seen", "verified", "resolved"]
+        },
+        "read": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "recipientUid",
+        "recipientEmail",
+        "reportId",
+        "zoneName",
+        "issueType",
+        "titleEn",
+        "titleHi",
+        "messageEn",
+        "messageHi",
+        "kind",
+        "read",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Authenticated user profile with PII isolated to owner and admin."
+    },
+    "/admins/{userId}": {
+      "schema": {
+        "$ref": "#/entities/AdminRegistry"
+      },
+      "description": "Admin role lookup collection."
+    },
+    "/reports/{reportId}": {
+      "schema": {
+        "$ref": "#/entities/CitizenReport"
+      },
+      "description": "Citizen pollution reports submitted for Jabalpur ghats and triaged by the Admin."
+    },
+    "/notifications/{notificationId}": {
+      "schema": {
+        "$ref": "#/entities/UserNotification"
+      },
+      "description": "Notifications issued to citizens upon Admin triage actions."
+    }
+  }
+}

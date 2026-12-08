@@ -1,0 +1,275 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Global Security Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'heramvshroti5@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // 3. Entity Validation Helpers
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.email == request.auth.token.email
+        && data.role in ['user', 'admin']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPhotoEvidence(ev) {
+      return ev is map
+        && ev.keys().hasAll(['fileName', 'thumbnailDataUrl', 'ghatTag', 'capturedAt', 'dimensions', 'sizeLabel'])
+        && ev.keys().hasOnly(['fileName', 'thumbnailDataUrl', 'ghatTag', 'capturedAt', 'dimensions', 'sizeLabel'])
+        && ev.fileName is string && ev.fileName.size() >= 1 && ev.fileName.size() <= 160
+        && ev.thumbnailDataUrl is string && ev.thumbnailDataUrl.size() >= 20 && ev.thumbnailDataUrl.size() <= 250000
+        && ev.ghatTag is string && ev.ghatTag.size() >= 1 && ev.ghatTag.size() <= 120
+        && ev.capturedAt is string && ev.capturedAt.size() >= 1 && ev.capturedAt.size() <= 80
+        && ev.dimensions is string && ev.dimensions.size() >= 1 && ev.dimensions.size() <= 40
+        && ev.sizeLabel is string && ev.sizeLabel.size() >= 1 && ev.sizeLabel.size() <= 40;
+    }
+
+    function isValidWasteScan(scan) {
+      return scan is map
+        && scan.keys().hasAll([
+          'source', 'modelLabel', 'wasteType', 'severity', 'confidencePct',
+          'visualCues', 'recommendedAction', 'escalationNote', 'analyzedAt'
+        ])
+        && scan.keys().hasOnly([
+          'source', 'modelLabel', 'wasteType', 'severity', 'confidencePct',
+          'visualCues', 'recommendedAction', 'escalationNote', 'analyzedAt'
+        ])
+        && scan.source in ['gemini-vision', 'demo-fallback']
+        && scan.modelLabel is string && scan.modelLabel.size() >= 1 && scan.modelLabel.size() <= 80
+        && scan.wasteType is string && scan.wasteType.size() >= 1 && scan.wasteType.size() <= 160
+        && scan.severity in ['High', 'Medium', 'Low']
+        && (scan.confidencePct is int || scan.confidencePct is float)
+        && scan.confidencePct >= 0 && scan.confidencePct <= 100
+        && scan.visualCues is string && scan.visualCues.size() >= 1 && scan.visualCues.size() <= 600
+        && scan.recommendedAction is string && scan.recommendedAction.size() >= 1 && scan.recommendedAction.size() <= 600
+        && scan.escalationNote is string && scan.escalationNote.size() >= 1 && scan.escalationNote.size() <= 600
+        && scan.analyzedAt is string && scan.analyzedAt.size() >= 1 && scan.analyzedAt.size() <= 80;
+    }
+
+    function isValidReportBase(data) {
+      return data.keys().hasAll([
+          'userId', 'reporter', 'reporterEmail', 'zoneId', 'zoneName',
+          'issueType', 'severity', 'notes', 'status', 'seenByAdmin',
+          'hasEvidence', 'hasWasteScan', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'reporter', 'reporterEmail', 'zoneId', 'zoneName',
+          'issueType', 'severity', 'notes', 'status', 'seenByAdmin',
+          'seenAt', 'adminNote', 'hasEvidence', 'evidence',
+          'hasWasteScan', 'wasteScan', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.userId)
+        && data.reporter is string && data.reporter.size() >= 1 && data.reporter.size() <= 120
+        && data.reporterEmail is string && data.reporterEmail.size() >= 3 && data.reporterEmail.size() <= 200
+        && data.zoneId in ['lamheta', 'tilwara', 'gwarighat', 'saraswati', 'bhedaghat']
+        && data.zoneName is string && data.zoneName.size() >= 1 && data.zoneName.size() <= 120
+        && data.issueType in [
+          'Untreated Drain Discharge',
+          'Floating Waste',
+          'Sewer Overflow',
+          'Chemical / Oil Sheen',
+          'Bank Dumping'
+        ]
+        && data.severity in ['Critical', 'High', 'Moderate', 'Low']
+        && data.notes is string && data.notes.size() >= 1 && data.notes.size() <= 2000
+        && data.status in ['Active', 'Verified', 'Resolved']
+        && data.seenByAdmin is bool
+        && data.hasEvidence is bool
+        && (
+          (data.hasEvidence == false && !('evidence' in data)) ||
+          (data.hasEvidence == true && 'evidence' in data && isValidPhotoEvidence(data.evidence))
+        )
+        && data.hasWasteScan is bool
+        && (
+          (data.hasWasteScan == false && !('wasteScan' in data)) ||
+          (data.hasWasteScan == true && 'wasteScan' in data && isValidWasteScan(data.wasteScan))
+        )
+        && (!('seenAt' in data) || (data.seenAt is string && data.seenAt.size() <= 80))
+        && (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll([
+          'recipientUid', 'recipientEmail', 'reportId', 'zoneName', 'issueType',
+          'titleEn', 'titleHi', 'messageEn', 'messageHi', 'kind', 'read',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'recipientUid', 'recipientEmail', 'reportId', 'zoneName', 'issueType',
+          'titleEn', 'titleHi', 'messageEn', 'messageHi', 'kind', 'read',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.recipientUid)
+        && data.recipientEmail is string && data.recipientEmail.size() >= 3 && data.recipientEmail.size() <= 200
+        && isValidId(data.reportId)
+        && data.zoneName is string && data.zoneName.size() >= 1 && data.zoneName.size() <= 120
+        && data.issueType is string && data.issueType.size() >= 1 && data.issueType.size() <= 80
+        && data.titleEn is string && data.titleEn.size() >= 1 && data.titleEn.size() <= 200
+        && data.titleHi is string && data.titleHi.size() >= 1 && data.titleHi.size() <= 200
+        && data.messageEn is string && data.messageEn.size() >= 1 && data.messageEn.size() <= 1500
+        && data.messageHi is string && data.messageHi.size() >= 1 && data.messageHi.size() <= 1500
+        && data.kind in ['seen', 'verified', 'resolved']
+        && data.read is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 4. Collection Rules
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && (incoming().role == 'user' || (incoming().role == 'admin' && isAdmin()))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && (
+          (isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+            && incoming().uid == existing().uid
+            && incoming().email == existing().email
+            && incoming().role == existing().role
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time)
+          ||
+          (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'updatedAt'])
+            && incoming().uid == existing().uid
+            && incoming().email == existing().email
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time)
+        );
+      allow delete: if false;
+    }
+
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    match /reports/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidId(reportId)
+        && isValidReportBase(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().reporterEmail == request.auth.token.email
+        && incoming().status == 'Active'
+        && incoming().seenByAdmin == false
+        && !('seenAt' in incoming())
+        && !('adminNote' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(reportId)
+        && isValidReportBase(incoming())
+        && isAdmin()
+        && incoming().userId == existing().userId
+        && incoming().reporterEmail == existing().reporterEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Admin Mark Seen
+          (incoming().diff(existing()).affectedKeys().hasOnly(['seenByAdmin', 'seenAt', 'adminNote', 'updatedAt'])
+            && incoming().seenByAdmin == true)
+          ||
+          // Action: Admin Verify / Resolve / Reopen
+          (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'seenByAdmin', 'seenAt', 'adminNote', 'updatedAt'])
+            && incoming().seenByAdmin == true)
+          ||
+          // Action: Admin Note Only
+          (incoming().diff(existing()).affectedKeys().hasOnly(['adminNote', 'updatedAt']))
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(reportId) && isAdmin();
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId) && (existing().recipientUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.recipientUid == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidId(notificationId)
+        && isAdmin()
+        && isValidNotification(incoming())
+        && incoming().read == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/reports/$(incoming().reportId))
+        && get(/databases/$(database)/documents/reports/$(incoming().reportId)).data.userId == incoming().recipientUid;
+
+      allow update: if isVerifiedUser()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().recipientUid == existing().recipientUid
+        && incoming().reportId == existing().reportId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().recipientUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt'])
+            && incoming().read == true)
+          || isAdmin()
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(notificationId)
+        && (existing().recipientUid == request.auth.uid || isAdmin());
+    }
+  }
+}
