@@ -16,12 +16,16 @@ export interface ResizedPhotoPayload {
     brightFoamRatio: number;
     darkSludgeRatio: number;
     earthSiltRatio: number;
+    algaeGreenRatio: number;
+    clutterRatio: number;
+    lowerCleanWaterRatio: number;
   };
 }
 
 export type VisionApiOutcome =
   | { status: 'ok'; result: WasteScanResult }
   | { status: 'no_api_key'; message: string }
+  | { status: 'busy'; message: string }
   | { status: 'error'; message: string };
 
 const ACCEPTED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -45,8 +49,8 @@ export async function resizeImageForEvidence(
       element.src = objectUrl;
     });
 
-    // Resize main inspection image to max 960px for fast upload & low memory
-    const maxDim = 960;
+    // Resize main inspection image to max 800px so floating plastics & shoreline waste stay crisp
+    const maxDim = 800;
     const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
     const targetW = Math.max(1, Math.round(img.width * scale));
     const targetH = Math.max(1, Math.round(img.height * scale));
@@ -72,31 +76,58 @@ export async function resizeImageForEvidence(
     let brightFoamRatio = 0;
     let darkSludgeRatio = 0;
     let earthSiltRatio = 0;
+    let algaeGreenRatio = 0;
+    let clutterRatio = 0;
+    let lowerCleanWaterRatio = 0;
 
     if (sampleCtx) {
       sampleCtx.drawImage(canvas, 0, 0, sampleW, sampleH);
       const { data } = sampleCtx.getImageData(0, 0, sampleW, sampleH);
       const totalPixels = sampleW * sampleH;
+      const lowerStartRow = Math.floor(sampleH * 0.35);
+      const lowerPixels = (sampleH - lowerStartRow) * sampleW;
       let brightnessSum = 0;
       let satCount = 0;
       let foamCount = 0;
       let sludgeCount = 0;
       let siltCount = 0;
+      let algaeCount = 0;
+      let clutterCount = 0;
+      let lowerCleanWaterCount = 0;
 
-      for (let i = 0; i < data.length; i += 4) {
-        const r = data[i];
-        const g = data[i + 1];
-        const b = data[i + 2];
-        const maxC = Math.max(r, g, b);
-        const minC = Math.min(r, g, b);
-        const luma = 0.299 * r + 0.587 * g + 0.114 * b;
-        const sat = maxC === 0 ? 0 : (maxC - minC) / maxC;
+      for (let y = 0; y < sampleH; y++) {
+        for (let x = 0; x < sampleW; x++) {
+          const i = (y * sampleW + x) * 4;
+          const r = data[i];
+          const g = data[i + 1];
+          const b = data[i + 2];
+          const maxC = Math.max(r, g, b);
+          const minC = Math.min(r, g, b);
+          const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+          const sat = maxC === 0 ? 0 : (maxC - minC) / maxC;
 
-        brightnessSum += luma;
-        if (sat > 0.48 && maxC > 95) satCount++;
-        if (luma > 205 && sat < 0.18) foamCount++;
-        if (luma < 65 && sat < 0.3) sludgeCount++;
-        if (r > g && g > b && r - b > 26 && luma >= 75 && luma <= 185) siltCount++;
+          brightnessSum += luma;
+          if (sat > 0.45 && maxC > 90) satCount++;
+          if (luma > 205 && sat < 0.18) foamCount++;
+          if (luma < 65 && sat < 0.3) sludgeCount++;
+          if (r > g && g > b && r - b > 22 && luma >= 65 && luma <= 190) siltCount++;
+          if (g > r + 10 && g > b + 8 && luma >= 45 && luma <= 185) algaeCount++;
+
+          if (y >= lowerStartRow) {
+            // Check only lower 65% water/shoreline zone so blue sky never triggers clean water
+            if (b >= g * 0.92 && b > r + 14 && luma >= 65 && luma <= 215 && sat <= 0.55) {
+              lowerCleanWaterCount++;
+            }
+            if (x > 0) {
+              const prevI = i - 4;
+              const diff =
+                Math.abs(r - data[prevI]) +
+                Math.abs(g - data[prevI + 1]) +
+                Math.abs(b - data[prevI + 2]);
+              if (diff > 95) clutterCount++;
+            }
+          }
+        }
       }
 
       avgBrightness = Math.round(brightnessSum / totalPixels);
@@ -104,15 +135,20 @@ export async function resizeImageForEvidence(
       brightFoamRatio = Number((foamCount / totalPixels).toFixed(2));
       darkSludgeRatio = Number((sludgeCount / totalPixels).toFixed(2));
       earthSiltRatio = Number((siltCount / totalPixels).toFixed(2));
+      algaeGreenRatio = Number((algaeCount / totalPixels).toFixed(2));
+      clutterRatio = Number((clutterCount / Math.max(1, lowerPixels)).toFixed(2));
+      lowerCleanWaterRatio = Number(
+        (lowerCleanWaterCount / Math.max(1, lowerPixels)).toFixed(2),
+      );
     }
 
     const outMime: 'image/jpeg' | 'image/webp' =
       file.type === 'image/webp' ? 'image/webp' : 'image/jpeg';
-    const previewDataUrl = canvas.toDataURL(outMime, 0.82);
+    const previewDataUrl = canvas.toDataURL(outMime, 0.85);
     const base64Payload = previewDataUrl.split(',')[1] ?? '';
     const resizedKb = Math.max(1, Math.round((base64Payload.length * 3) / 4 / 1024));
 
-    // Create lightweight thumbnail (max 340px) for efficient localStorage persistence
+    // Create lightweight thumbnail (max 340px) for efficient Firestore persistence
     const thumbScale = Math.min(1, 340 / Math.max(targetW, targetH));
     const thumbW = Math.max(1, Math.round(targetW * thumbScale));
     const thumbH = Math.max(1, Math.round(targetH * thumbScale));
@@ -142,6 +178,9 @@ export async function resizeImageForEvidence(
         brightFoamRatio,
         darkSludgeRatio,
         earthSiltRatio,
+        algaeGreenRatio,
+        clutterRatio,
+        lowerCleanWaterRatio,
       },
     };
   } finally {
@@ -153,15 +192,22 @@ export async function analyzePhotoWithServer(params: {
   base64Payload: string;
   mimeType: string;
   ghatTag: string;
+  issueType?: string;
+  notes?: string;
 }): Promise<VisionApiOutcome> {
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 14000);
   try {
     const res = await fetch('/api/analyze-waste', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
       body: JSON.stringify({
         imageBase64: params.base64Payload,
         mimeType: params.mimeType,
         ghatTag: params.ghatTag,
+        issueType: params.issueType,
+        notes: params.notes,
       }),
     });
 
@@ -176,12 +222,21 @@ export async function analyzePhotoWithServer(params: {
       };
     }
 
+    if (res.status === 503 || res.status === 429 || data?.code === 'MODEL_BUSY') {
+      return {
+        status: 'busy',
+        message:
+          data?.error ||
+          'Cloud AI vision service is temporarily experiencing high demand.',
+      };
+    }
+
     if (!res.ok) {
       return {
         status: 'error',
         message:
           data?.error ||
-          `Vision scan service returned HTTP ${res.status}. Check Settings > Secrets or retry.`,
+          `Vision scan service returned HTTP ${res.status}. Please retry in a moment.`,
       };
     }
 
@@ -191,21 +246,37 @@ export async function analyzePhotoWithServer(params: {
       hour12: false,
     });
 
+    const isPolluted = Boolean(data.isPolluted);
+
     return {
       status: 'ok',
       result: {
         source: 'gemini-vision',
         modelLabel: data.model || 'gemini-4-hydrogen',
+        isPolluted,
         wasteType: data.wasteType,
         severity: data.severity,
         confidencePct: data.confidencePct,
         visualCues: data.visualCues,
         recommendedAction: data.recommendedAction,
         escalationNote: data.escalationNote,
+        rejectionReason: !isPolluted
+          ? String(
+              data.rejectionReason ||
+                'Photo shows clean river water with no visible pollution or waste.',
+            )
+          : undefined,
         analyzedAt: `Today, ${nowStr}`,
       },
     };
   } catch (err: unknown) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      return {
+        status: 'busy',
+        message:
+          'Cloud AI vision check timed out due to high server demand.',
+      };
+    }
     return {
       status: 'error',
       message:
@@ -213,6 +284,8 @@ export async function analyzePhotoWithServer(params: {
           ? err.message
           : 'Network error reaching /api/analyze-waste.',
     };
+  } finally {
+    window.clearTimeout(timeoutId);
   }
 }
 
@@ -220,12 +293,16 @@ export function runDemoFallbackAnalyzer(
   photo: ResizedPhotoPayload,
   ghatTag: string,
 ): WasteScanResult {
-  const lowerName = `${photo.fileName} ${ghatTag}`.toLowerCase();
+  const lowerName = photo.fileName.toLowerCase();
+  const lowerCombined = `${photo.fileName} ${ghatTag}`.toLowerCase();
   const {
     highSaturationRatio,
     brightFoamRatio,
     darkSludgeRatio,
     earthSiltRatio,
+    algaeGreenRatio,
+    clutterRatio,
+    lowerCleanWaterRatio,
   } = photo.colorMetrics;
 
   const nowStr = new Date().toLocaleTimeString('en-IN', {
@@ -234,23 +311,82 @@ export function runDemoFallbackAnalyzer(
     hour12: false,
   });
 
-  let wasteType = 'Organic / Household Refuse';
-  let severity: ScanSeverity = 'Medium';
-  let confidencePct = 78;
-  let visualCues =
-    'Mixed organic debris and surface discoloration detected along the shoreline profile.';
-  let recommendedAction =
-    'Schedule ghat sanitation sweep and verify waste bin clearance along the steps.';
-  let escalationNote = `Log cleanup ticket for ${ghatTag || 'Jabalpur Ghat Stretch'} with JMC ward sanitation team.`;
+  const explicitCleanFilename =
+    lowerName.includes('clean') ||
+    lowerName.includes('clear') ||
+    lowerName.includes('pure') ||
+    lowerName.includes('healthy') ||
+    lowerName.includes('fresh') ||
+    lowerName.includes('gwarighat_real') ||
+    lowerName.includes('bhedaghat_marble') ||
+    lowerName.includes('dhuandhar');
 
-  if (
+  const explicitPollutionFilename =
     lowerName.includes('foam') ||
     lowerName.includes('drain') ||
     lowerName.includes('sewage') ||
     lowerName.includes('nallah') ||
     lowerName.includes('effluent') ||
-    (darkSludgeRatio > 0.28 && brightFoamRatio > 0.14) ||
-    brightFoamRatio > 0.24
+    lowerName.includes('plastic') ||
+    lowerName.includes('bottle') ||
+    lowerName.includes('poly') ||
+    lowerName.includes('trash') ||
+    lowerName.includes('waste') ||
+    lowerName.includes('dirty') ||
+    lowerName.includes('pollut') ||
+    lowerName.includes('garbage') ||
+    lowerName.includes('dump') ||
+    lowerName.includes('silt') ||
+    lowerName.includes('mud');
+
+  // Detect clean river water only when explicitly clean-named or lower water region is uniformly clear blue/teal with minimal clutter
+  if (
+    explicitCleanFilename ||
+    (!explicitPollutionFilename &&
+      lowerCleanWaterRatio >= 0.52 &&
+      darkSludgeRatio < 0.08 &&
+      brightFoamRatio < 0.1 &&
+      highSaturationRatio < 0.06 &&
+      earthSiltRatio < 0.1 &&
+      algaeGreenRatio < 0.08 &&
+      clutterRatio < 0.12)
+  ) {
+    return {
+      source: 'demo-fallback',
+      modelLabel: 'Local Visual Demo Analyzer',
+      isPolluted: false,
+      wasteType: 'Clean River / No Pollution Detected',
+      severity: 'Low',
+      confidencePct: 88,
+      visualCues:
+        'Clear river surface and clean shoreline profile with no floating trash, sewage foam, or dark outfall plume.',
+      recommendedAction:
+        'No municipal cleanup needed. Maintain routine ghat monitoring.',
+      escalationNote:
+        'Filtered out automatically — clean river photos are not forwarded to Admin.',
+      rejectionReason:
+        'The uploaded photo depicts clean river water with no visible waste, foam, or untreated drain discharge.',
+      analyzedAt: `Today, ${nowStr}`,
+    };
+  }
+
+  let wasteType = 'Organic / Household Refuse';
+  let severity: ScanSeverity = 'Medium';
+  let confidencePct = 79;
+  let visualCues =
+    'Mixed debris, surface discoloration, and shoreline litter clusters detected in the water/bank zone.';
+  let recommendedAction =
+    'Schedule ghat sanitation sweep and verify waste bin clearance along the steps.';
+  let escalationNote = `Log cleanup ticket for ${ghatTag || 'Jabalpur Ghat Stretch'} with JMC ward sanitation team.`;
+
+  if (
+    lowerCombined.includes('foam') ||
+    lowerCombined.includes('drain') ||
+    lowerCombined.includes('sewage') ||
+    lowerCombined.includes('nallah') ||
+    lowerCombined.includes('effluent') ||
+    (darkSludgeRatio > 0.25 && brightFoamRatio > 0.12) ||
+    brightFoamRatio > 0.22
   ) {
     wasteType = 'Foam / Untreated Effluent';
     severity = 'High';
@@ -261,31 +397,42 @@ export function runDemoFallbackAnalyzer(
       'Inspect upstream interceptor weir and screen chamber for bypass overflow; collect DO/BOD grab sample.';
     escalationNote =
       'Priority escalation to JMC Drainage Division & MPPCB Jabalpur Regional Office for sewer-gap interception.';
+  } else if (algaeGreenRatio >= 0.14) {
+    wasteType = 'Algae Scum / Eutrophic Discharge';
+    severity = algaeGreenRatio >= 0.26 ? 'High' : 'Medium';
+    confidencePct = 83;
+    visualCues =
+      'Dense greenish algal bloom and stagnant nutrient-rich water surface along the ghat stretch.';
+    recommendedAction =
+      'Check nearby domestic greywater inlets and clear stagnant shoreline pockets.';
+    escalationNote =
+      'Flag eutrophication hotspot to MPPCB water quality team and JMC sanitation cell.';
   } else if (
-    lowerName.includes('plastic') ||
-    lowerName.includes('bottle') ||
-    lowerName.includes('poly') ||
-    lowerName.includes('wrapper') ||
-    highSaturationRatio > 0.2
+    lowerCombined.includes('plastic') ||
+    lowerCombined.includes('bottle') ||
+    lowerCombined.includes('poly') ||
+    lowerCombined.includes('wrapper') ||
+    highSaturationRatio > 0.14 ||
+    clutterRatio > 0.18
   ) {
     wasteType = 'Plastic & Packaging Waste';
-    severity = highSaturationRatio > 0.3 ? 'High' : 'Medium';
+    severity = highSaturationRatio > 0.25 || clutterRatio > 0.28 ? 'High' : 'Medium';
     confidencePct = 84;
     visualCues =
-      'Multiple synthetic color clusters consistent with floating polythene bags, bottles, and packaging litter.';
+      'Scattered high-contrast surface litter consistent with floating polythene bags, bottles, and shoreline waste.';
     recommendedAction =
       'Deploy floating boom / manual net skimmer before downstream drift toward Bhedaghat gorge.';
     escalationNote =
       'Assign ghat volunteer cleanup crew and enforce single-use plastic prohibition at approach stalls.';
   } else if (
-    lowerName.includes('silt') ||
-    lowerName.includes('debris') ||
-    lowerName.includes('construction') ||
-    lowerName.includes('mud') ||
-    earthSiltRatio > 0.34
+    lowerCombined.includes('silt') ||
+    lowerCombined.includes('debris') ||
+    lowerCombined.includes('construction') ||
+    lowerCombined.includes('mud') ||
+    earthSiltRatio > 0.26
   ) {
     wasteType = 'Construction / Silt Debris';
-    severity = earthSiltRatio > 0.45 ? 'High' : 'Medium';
+    severity = earthSiltRatio > 0.4 ? 'High' : 'Medium';
     confidencePct = 80;
     visualCues =
       'Dense mineral-brown sediment plume and bank-edge rubble increasing local turbidity.';
@@ -293,21 +440,12 @@ export function runDemoFallbackAnalyzer(
       'Clear culvert silt trap and halt bankside dumping or uncontained excavation runoff.';
     escalationNote =
       'Notify Jabalpur Smart City / PWD site inspector for riparian buffer protection.';
-  } else if (darkSludgeRatio < 0.1 && highSaturationRatio < 0.08) {
-    wasteType = 'Organic / Household Refuse';
-    severity = 'Low';
-    confidencePct = 74;
-    visualCues =
-      'Minor scattered floral or organic shoreline residue without heavy foam or dark sewage plumes.';
-    recommendedAction =
-      'Route biodegradable floral waste to ghat composting pit during routine morning clearance.';
-    escalationNote =
-      'Routine watch status; keep standard ghat bin collection active.';
   }
 
   return {
     source: 'demo-fallback',
     modelLabel: 'Local Visual Demo Analyzer',
+    isPolluted: true,
     wasteType,
     severity,
     confidencePct,

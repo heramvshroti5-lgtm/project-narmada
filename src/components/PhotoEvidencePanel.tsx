@@ -4,17 +4,16 @@ import {
   Camera,
   CheckCircle2,
   Loader2,
-  ScanSearch,
   ShieldAlert,
+  ShieldCheck,
+  ShieldX,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { Translations } from '../i18n/translations';
 import {
-  analyzePhotoWithServer,
   ResizedPhotoPayload,
   resizeImageForEvidence,
-  runDemoFallbackAnalyzer,
 } from '../utils/wasteVision';
 import {
   IssueType,
@@ -38,7 +37,9 @@ interface PhotoEvidencePanelProps {
   selectedZoneName: string;
   evidence: PhotoEvidence | null;
   wasteScan: WasteScanResult | null;
+  isVerifying?: boolean;
   onEvidenceChange: (evidence: PhotoEvidence | null) => void;
+  onResizedPhotoChange?: (photo: ResizedPhotoPayload | null) => void;
   onScanComplete: (
     scan: WasteScanResult | null,
     suggestedIssue?: IssueType,
@@ -48,36 +49,13 @@ interface PhotoEvidencePanelProps {
   t: Translations;
 }
 
-function mapWasteTypeToIssue(wasteType: string): IssueType {
-  const lower = wasteType.toLowerCase();
-  if (lower.includes('foam') || lower.includes('effluent')) {
-    return 'Untreated Drain Discharge';
-  }
-  if (lower.includes('plastic') || lower.includes('packaging')) {
-    return 'Floating Waste';
-  }
-  if (lower.includes('silt') || lower.includes('construction')) {
-    return 'Bank Dumping';
-  }
-  if (lower.includes('oil') || lower.includes('chemical')) {
-    return 'Chemical / Oil Sheen';
-  }
-  return 'Floating Waste';
-}
-
-function mapScanSeverityToReportSeverity(
-  sev: WasteScanResult['severity'],
-): SeverityLevel {
-  if (sev === 'High') return 'High';
-  if (sev === 'Low') return 'Low';
-  return 'Moderate';
-}
-
 export const PhotoEvidencePanel: React.FC<PhotoEvidencePanelProps> = ({
   selectedZoneName,
   evidence,
   wasteScan,
+  isVerifying = false,
   onEvidenceChange,
+  onResizedPhotoChange,
   onScanComplete,
   t,
 }) => {
@@ -90,16 +68,10 @@ export const PhotoEvidencePanel: React.FC<PhotoEvidencePanelProps> = ({
   );
   const [isDragging, setIsDragging] = useState(false);
   const [isResizing, setIsResizing] = useState(false);
-  const [isScanning, setIsScanning] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [scanNotice, setScanNotice] = useState<{
-    type: 'info' | 'error';
-    message: string;
-  } | null>(null);
 
   const handleProcessFile = async (file: File) => {
     setUploadError(null);
-    setScanNotice(null);
     setIsResizing(true);
     try {
       const processed = await resizeImageForEvidence(file);
@@ -110,6 +82,7 @@ export const PhotoEvidencePanel: React.FC<PhotoEvidencePanelProps> = ({
       });
 
       setResizedPhoto(processed);
+      onResizedPhotoChange?.(processed);
       onScanComplete(null);
       onEvidenceChange({
         fileName: processed.fileName,
@@ -157,70 +130,12 @@ export const PhotoEvidencePanel: React.FC<PhotoEvidencePanelProps> = ({
   const handleClearPhoto = () => {
     setResizedPhoto(null);
     setUploadError(null);
-    setScanNotice(null);
+    onResizedPhotoChange?.(null);
     onEvidenceChange(null);
     onScanComplete(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
-  };
-
-  const applyScanResult = (result: WasteScanResult) => {
-    onScanComplete(
-      result,
-      mapWasteTypeToIssue(result.wasteType),
-      mapScanSeverityToReportSeverity(result.severity),
-      `${result.visualCues} Recommended: ${result.recommendedAction}`,
-    );
-  };
-
-  const handleRunWasteScan = async () => {
-    if (!resizedPhoto) {
-      return;
-    }
-    setIsScanning(true);
-    setScanNotice(null);
-
-    const outcome = await analyzePhotoWithServer({
-      base64Payload: resizedPhoto.base64Payload,
-      mimeType: resizedPhoto.mimeType,
-      ghatTag,
-    });
-
-    if (outcome.status === 'ok') {
-      applyScanResult(outcome.result);
-      setIsScanning(false);
-      return;
-    }
-
-    if (outcome.status === 'no_api_key') {
-      const demoResult = runDemoFallbackAnalyzer(resizedPhoto, ghatTag);
-      applyScanResult(demoResult);
-      setScanNotice({
-        type: 'info',
-        message:
-          'No Gemini API key configured on server — showing transparent Local Visual Demo Analyzer results.',
-      });
-      setIsScanning(false);
-      return;
-    }
-
-    setScanNotice({
-      type: 'error',
-      message: outcome.message,
-    });
-    setIsScanning(false);
-  };
-
-  const handleExplicitDemoFallback = () => {
-    if (!resizedPhoto) return;
-    const demoResult = runDemoFallbackAnalyzer(resizedPhoto, ghatTag);
-    applyScanResult(demoResult);
-    setScanNotice({
-      type: 'info',
-      message:
-        'Local Visual Demo Analyzer executed on client pixel profile (not a Gemini API call).',
-    });
   };
 
   const renderSeverityIndicator = (severity: WasteScanResult['severity']) => {
@@ -377,51 +292,55 @@ export const PhotoEvidencePanel: React.FC<PhotoEvidencePanelProps> = ({
                 </div>
               </dl>
 
-              <button
-                type="button"
-                onClick={handleRunWasteScan}
-                disabled={isScanning || !resizedPhoto}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold bg-teal-600 hover:bg-teal-700 dark:bg-[#14B8A6] dark:hover:bg-[#0D9488] disabled:opacity-60 text-white dark:text-[#09090B] rounded-lg transition-colors cursor-pointer"
-              >
-                {isScanning ? (
+              <div className="px-3 py-2 rounded-lg bg-zinc-50 dark:bg-[#09090B] border border-zinc-200 dark:border-[#27272A] text-[11px] text-zinc-600 dark:text-[#A1A1AA] flex items-center gap-2">
+                {isVerifying ? (
                   <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>{t.report.scanning}</span>
+                    <Loader2 className="w-3.5 h-3.5 text-teal-600 dark:text-[#14B8A6] animate-spin shrink-0" />
+                    <span>{t.report.verifyingBeforeSubmit}</span>
                   </>
                 ) : (
                   <>
-                    <ScanSearch className="w-3.5 h-3.5" />
-                    <span>{t.report.runAiScan}</span>
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-[#10B981] shrink-0" />
+                    <span>{t.report.autoVerifyHint}</span>
                   </>
                 )}
-              </button>
+              </div>
             </div>
           </div>
 
-          {scanNotice && (
-            <div
-              role="status"
-              className={`px-3.5 py-2.5 text-xs rounded-lg border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 ${
-                scanNotice.type === 'error'
-                  ? 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800/60 text-red-700 dark:text-red-300'
-                  : 'bg-zinc-50 dark:bg-[#09090B] border-zinc-200 dark:border-[#27272A] text-zinc-600 dark:text-[#A1A1AA]'
-              }`}
-            >
-              <span>{scanNotice.message}</span>
-              {scanNotice.type === 'error' && (
-                <button
-                  type="button"
-                  onClick={handleExplicitDemoFallback}
-                  className="px-2.5 py-1 text-[11px] font-medium bg-white dark:bg-[#18181B] hover:bg-zinc-100 dark:hover:bg-[#27272A] text-zinc-900 dark:text-[#F4F4F5] border border-zinc-200 dark:border-[#27272A] rounded-md whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  Run Demo Fallback
-                </button>
-              )}
-            </div>
-          )}
-
           {wasteScan && (
             <div className="pt-4 border-t border-zinc-200 dark:border-[#27272A] space-y-3">
+              {/* AI Acceptance vs Rejection Gate Banner */}
+              {wasteScan.isPolluted ? (
+                <div className="px-3.5 py-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 flex items-center justify-between gap-2 text-xs text-emerald-800 dark:text-emerald-300">
+                  <span className="inline-flex items-center gap-1.5 font-semibold">
+                    <ShieldCheck className="w-4 h-4 shrink-0" />
+                    <span>{t.report.aiAcceptedBadge}</span>
+                  </span>
+                  <span className="font-mono text-[11px] tabular-nums">
+                    {wasteScan.confidencePct}%
+                  </span>
+                </div>
+              ) : (
+                <div
+                  role="alert"
+                  className="px-4 py-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/70 space-y-1.5 text-xs text-red-800 dark:text-red-200"
+                >
+                  <div className="flex items-center justify-between gap-2 font-semibold">
+                    <span className="inline-flex items-center gap-1.5">
+                      <ShieldX className="w-4 h-4 shrink-0" />
+                      <span>{t.report.aiRejectedTitle}</span>
+                    </span>
+                    <span className="font-mono text-[11px] tabular-nums">
+                      {wasteScan.confidencePct}%
+                    </span>
+                  </div>
+                  <p className="text-red-700 dark:text-red-300 leading-relaxed">
+                    {wasteScan.rejectionReason || t.report.aiRejectedSubtitle}
+                  </p>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-semibold text-zinc-900 dark:text-[#F4F4F5]">
                   {t.report.findingsTitle}
@@ -436,7 +355,13 @@ export const PhotoEvidencePanel: React.FC<PhotoEvidencePanelProps> = ({
                   <div className="text-[11px] text-zinc-500 dark:text-[#71717A]">
                     {t.report.wasteTypeLabel}
                   </div>
-                  <div className="mt-1 font-semibold text-emerald-700 dark:text-[#10B981]">
+                  <div
+                    className={`mt-1 font-semibold ${
+                      wasteScan.isPolluted
+                        ? 'text-emerald-700 dark:text-[#10B981]'
+                        : 'text-red-700 dark:text-red-400'
+                    }`}
+                  >
                     {wasteScan.wasteType}
                   </div>
                 </div>

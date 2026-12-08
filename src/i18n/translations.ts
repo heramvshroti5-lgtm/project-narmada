@@ -144,6 +144,12 @@ export interface Translations {
     markVerified: string;
     markResolved: string;
     reopen: string;
+    photoRequiredError: string;
+    verifyingBeforeSubmit: string;
+    aiAcceptedBadge: string;
+    aiRejectedTitle: string;
+    aiRejectedSubtitle: string;
+    autoVerifyHint: string;
   };
   guide: {
     sectionTitle: string;
@@ -381,7 +387,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
         'Upload field photos for AI waste scanning and send verified citizen reports directly to the Admin Operations Panel.',
       photoTitle: 'Photo Evidence & AI Waste Detector',
       photoSubtitle:
-        'Upload or snap a ghat/drain photo (JPG, PNG, WEBP). Auto-resized on device for smooth scanning.',
+        'Upload or snap a ghat/drain photo (JPG, PNG, WEBP). AI automatically verifies pollution when you submit.',
       removePhoto: 'Remove Photo',
       uploadPrompt: 'Click to upload or capture field photo',
       uploadHint:
@@ -420,6 +426,15 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       markVerified: 'Mark Verified',
       markResolved: 'Mark Resolved',
       reopen: 'Reopen',
+      photoRequiredError:
+        'Please upload a river or drain photo first so the AI can verify visible pollution before sending to the Admin Panel.',
+      verifyingBeforeSubmit: 'Verifying photo with AI before sending...',
+      aiAcceptedBadge: 'AI Verified Pollution · Ready for Admin Panel',
+      aiRejectedTitle: 'Report Not Accepted — Clean River Detected',
+      aiRejectedSubtitle:
+        'Our AI inspected your uploaded photo and detected clean/clear river conditions without visible pollution. Clean river photos are not forwarded to the Admin Panel.',
+      autoVerifyHint:
+        'AI check runs automatically when you submit your report.',
     },
     guide: {
       sectionTitle: 'Conservation Guide & Water Standards',
@@ -671,7 +686,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
         'एआई कचरा पहचान के लिए फोटो अपलोड करें और सत्यापित नागरिक रिपोर्ट सीधे एडमिन पैनल को भेजें।',
       photoTitle: 'फोटो साक्ष्य व एआई कचरा डिटेक्टर',
       photoSubtitle:
-        'घाट या नाले की फोटो अपलोड करें (JPG, PNG, WEBP)। तेज़ प्रोसेसिंग के लिए डिवाइस पर स्वतः आकार छोटा होता है।',
+        'घाट या नाले की फोटो अपलोड करें (JPG, PNG, WEBP)। रिपोर्ट सबमिट करते समय एआई स्वतः प्रदूषण की जांच करेगा।',
       removePhoto: 'फोटो हटाएं',
       uploadPrompt: 'फोटो अपलोड करने या खींचने के लिए क्लिक करें',
       uploadHint:
@@ -710,6 +725,15 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       markVerified: 'सत्यापित करें',
       markResolved: 'हल चिह्नित करें',
       reopen: 'पुनः खोलें',
+      photoRequiredError:
+        'कृपया पहले नदी या नाले की फोटो अपलोड करें ताकि एआई एडमिन पैनल को भेजने से पहले प्रदूषण की पुष्टि कर सके।',
+      verifyingBeforeSubmit: 'भेजने से पहले एआई से फोटो की जांच हो रही है...',
+      aiAcceptedBadge: 'एआई द्वारा प्रदूषण सत्यापित · एडमिन पैनल के लिए तैयार',
+      aiRejectedTitle: 'रिपोर्ट अस्वीकृत — स्वच्छ नदी पाई गई',
+      aiRejectedSubtitle:
+        'एआई जांच में अपलोड की गई फोटो में नदी स्वच्छ पाई गई और कोई प्रदूषण या कचरा नहीं दिखा। स्वच्छ नदी की फोटो एडमिन पैनल को नहीं भेजी जाती।',
+      autoVerifyHint:
+        'रिपोर्ट सबमिट करने पर एआई जांच अपने आप चलेगी।',
     },
     guide: {
       sectionTitle: 'संरक्षण गाइड व जल मानक',

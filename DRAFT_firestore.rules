@@ -77,7 +77,8 @@ service cloud.firestore {
         ])
         && scan.keys().hasOnly([
           'source', 'modelLabel', 'wasteType', 'severity', 'confidencePct',
-          'visualCues', 'recommendedAction', 'escalationNote', 'analyzedAt'
+          'visualCues', 'recommendedAction', 'escalationNote', 'analyzedAt',
+          'isPolluted', 'rejectionReason'
         ])
         && scan.source in ['gemini-vision', 'demo-fallback']
         && scan.modelLabel is string && scan.modelLabel.size() >= 1 && scan.modelLabel.size() <= 80
@@ -88,7 +89,9 @@ service cloud.firestore {
         && scan.visualCues is string && scan.visualCues.size() >= 1 && scan.visualCues.size() <= 600
         && scan.recommendedAction is string && scan.recommendedAction.size() >= 1 && scan.recommendedAction.size() <= 600
         && scan.escalationNote is string && scan.escalationNote.size() >= 1 && scan.escalationNote.size() <= 600
-        && scan.analyzedAt is string && scan.analyzedAt.size() >= 1 && scan.analyzedAt.size() <= 80;
+        && scan.analyzedAt is string && scan.analyzedAt.size() >= 1 && scan.analyzedAt.size() <= 80
+        && (!('isPolluted' in scan) || scan.isPolluted is bool)
+        && (!('rejectionReason' in scan) || (scan.rejectionReason is string && scan.rejectionReason.size() <= 600));
     }
 
     function isValidReportBase(data) {
@@ -210,6 +213,10 @@ service cloud.firestore {
         && incoming().reporterEmail == request.auth.token.email
         && incoming().status == 'Active'
         && incoming().seenByAdmin == false
+        && incoming().hasEvidence == true
+        && incoming().hasWasteScan == true
+        && 'isPolluted' in incoming().wasteScan
+        && incoming().wasteScan.isPolluted == true
         && !('seenAt' in incoming())
         && !('adminNote' in incoming())
         && incoming().createdAt == request.time

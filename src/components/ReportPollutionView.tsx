@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Lock, Send } from 'lucide-react';
+import { Loader2, Lock, Send, ShieldX } from 'lucide-react';
 import {
   INITIAL_GHAT_STRETCHES,
   ISSUE_TYPES,
@@ -13,6 +13,11 @@ import {
   SeverityLevel,
   WasteScanResult,
 } from '../types/narmada';
+import {
+  analyzePhotoWithServer,
+  ResizedPhotoPayload,
+  runDemoFallbackAnalyzer,
+} from '../utils/wasteVision';
 import { PhotoEvidencePanel } from './PhotoEvidencePanel';
 
 interface ReportPollutionViewProps {
@@ -38,8 +43,13 @@ export const ReportPollutionView: React.FC<ReportPollutionViewProps> = ({
   const [reporter, setReporter] = useState<string>(userDisplayName || '');
   const [notes, setNotes] = useState<string>('');
   const [evidence, setEvidence] = useState<PhotoEvidence | null>(null);
+  const [resizedPhoto, setResizedPhoto] = useState<ResizedPhotoPayload | null>(
+    null,
+  );
   const [wasteScan, setWasteScan] = useState<WasteScanResult | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [modelBusyAlert, setModelBusyAlert] = useState<string | null>(null);
+  const [filterAlert, setFilterAlert] = useState<string | null>(null);
   const [submittedNotice, setSubmittedNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -64,7 +74,12 @@ export const ReportPollutionView: React.FC<ReportPollutionViewProps> = ({
     suggestedNotes?: string,
   ) => {
     setWasteScan(scan);
+    setFilterAlert(null);
     if (scan) {
+      if (!scan.isPolluted) {
+        setFilterAlert(scan.rejectionReason || t.report.aiRejectedSubtitle);
+        return;
+      }
       if (suggestedIssue) setIssueType(suggestedIssue);
       if (suggestedSeverity) setSeverity(suggestedSeverity);
       if (suggestedNotes && !notes.trim()) {
@@ -73,59 +88,154 @@ export const ReportPollutionView: React.FC<ReportPollutionViewProps> = ({
     }
   };
 
+  const finalizeWithScan = async (
+    verifiedScan: WasteScanResult,
+    cleanedName: string,
+  ) => {
+    setWasteScan(verifiedScan);
+
+    // Filter out clean river photos — DO NOT send to Admin Panel
+    if (!verifiedScan.isPolluted) {
+      setFilterAlert(
+        verifiedScan.rejectionReason || t.report.aiRejectedSubtitle,
+      );
+      return;
+    }
+
+    const resolvedNotes =
+      notes.trim() || `${verifiedScan.wasteType}: ${verifiedScan.visualCues}`;
+
+    const sanitizedScan: WasteScanResult = {
+      source: verifiedScan.source,
+      modelLabel: verifiedScan.modelLabel,
+      isPolluted: true,
+      wasteType: verifiedScan.wasteType,
+      severity: verifiedScan.severity,
+      confidencePct: verifiedScan.confidencePct,
+      visualCues: verifiedScan.visualCues,
+      recommendedAction: verifiedScan.recommendedAction,
+      escalationNote: verifiedScan.escalationNote,
+      analyzedAt: verifiedScan.analyzedAt,
+    };
+
+    await onAddReport({
+      zoneId: currentZone.id,
+      zoneName: currentZone.name,
+      issueType,
+      severity,
+      reporter: cleanedName,
+      reporterEmail: userEmail,
+      notes: resolvedNotes,
+      evidence: evidence!,
+      wasteScan: sanitizedScan,
+    });
+
+    setNotes('');
+    setEvidence(null);
+    setResizedPhoto(null);
+    setWasteScan(null);
+    setModelBusyAlert(null);
+    setSubmittedNotice(
+      `AI verified visible pollution (${sanitizedScan.wasteType}). Report sent to Admin Panel for ${currentZone.shortName} (${userEmail}).`,
+    );
+    window.setTimeout(() => setSubmittedNotice(null), 6000);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
+
+    setFilterAlert(null);
+    setModelBusyAlert(null);
+    setSubmittedNotice(null);
+
     const cleanedName = reporter.trim();
-    const cleanedNotes =
-      notes.trim() ||
-      (wasteScan ? `${wasteScan.wasteType}: ${wasteScan.visualCues}` : '');
-    if (!cleanedName || !userEmail || !cleanedNotes || submitting) {
+    if (!cleanedName || !userEmail) {
+      return;
+    }
+
+    // Step 1: Photo evidence is required so AI can verify real river pollution
+    if (!evidence || !resizedPhoto) {
+      setFilterAlert(t.report.photoRequiredError);
       return;
     }
 
     setSubmitting(true);
     try {
-      await onAddReport({
-        zoneId: currentZone.id,
-        zoneName: currentZone.name,
-        issueType,
-        severity,
-        reporter: cleanedName,
-        reporterEmail: userEmail,
-        notes: cleanedNotes,
-        evidence: evidence ?? undefined,
-        wasteScan: wasteScan ?? undefined,
-      });
+      let verifiedScan = wasteScan;
 
-      setNotes('');
-      setEvidence(null);
-      setWasteScan(null);
-      setSubmittedNotice(
-        `Report sent to Admin Panel for ${currentZone.shortName} (${userEmail})${
-          evidence ? ' with photo evidence' : ''
-        }. You will receive a notification once reviewed.`,
-      );
-      window.setTimeout(() => setSubmittedNotice(null), 6000);
+      if (!verifiedScan) {
+        const outcome = await analyzePhotoWithServer({
+          base64Payload: resizedPhoto.base64Payload,
+          mimeType: resizedPhoto.mimeType,
+          ghatTag: evidence.ghatTag || currentZone.name,
+          issueType,
+          notes: notes.trim(),
+        });
+
+        if (outcome.status === 'ok') {
+          verifiedScan = outcome.result;
+        } else if (outcome.status === 'no_api_key') {
+          verifiedScan = runDemoFallbackAnalyzer(
+            resizedPhoto,
+            evidence.ghatTag || currentZone.name,
+          );
+        } else if (outcome.status === 'busy') {
+          setModelBusyAlert(outcome.message);
+          return;
+        } else {
+          setFilterAlert(outcome.message);
+          return;
+        }
+      }
+
+      await finalizeWithScan(verifiedScan, cleanedName);
     } finally {
       setSubmitting(false);
     }
   };
 
+  const handleLocalFallbackSubmit = async () => {
+    if (submitting || !evidence || !resizedPhoto) return;
+    const cleanedName = reporter.trim();
+    if (!cleanedName || !userEmail) return;
+
+    setSubmitting(true);
+    setModelBusyAlert(null);
+    setFilterAlert(null);
+    try {
+      const localScan = runDemoFallbackAnalyzer(
+        resizedPhoto,
+        evidence.ghatTag || currentZone.name,
+      );
+      await finalizeWithScan(localScan, cleanedName);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const isCleanRejected = Boolean(wasteScan && !wasteScan.isPolluted);
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      {/* Left Column: Photo Evidence & AI Waste Detector */}
+      {/* Left Column: Photo Evidence (AI automatically checks on submit) */}
       <div className="lg:col-span-6">
         <PhotoEvidencePanel
           selectedZoneName={currentZone.name}
           evidence={evidence}
           wasteScan={wasteScan}
-          onEvidenceChange={setEvidence}
+          isVerifying={submitting}
+          onEvidenceChange={(next) => {
+            setEvidence(next);
+            setFilterAlert(null);
+          }}
+          onResizedPhotoChange={setResizedPhoto}
           onScanComplete={handleScanComplete}
           t={t}
         />
       </div>
 
-      {/* Right Column: Incident Details & Submission Form */}
+      {/* Right Column: Incident Details & AI-Gated Submission Form */}
       <form
         onSubmit={handleSubmit}
         className="lg:col-span-6 bg-white dark:bg-[#111114] border border-zinc-200 dark:border-[#27272A] rounded-xl p-5 space-y-4 transition-colors"
@@ -198,7 +308,13 @@ export const ReportPollutionView: React.FC<ReportPollutionViewProps> = ({
           <select
             id="zone-select"
             value={zoneId}
-            onChange={(e) => setZoneId(e.target.value)}
+            onChange={(e) => {
+              setZoneId(e.target.value);
+              if (wasteScan && !wasteScan.isPolluted) {
+                setWasteScan(null);
+                setFilterAlert(null);
+              }
+            }}
             className="w-full px-3 py-2 text-xs bg-zinc-50 dark:bg-[#09090B] border border-zinc-200 dark:border-[#27272A] rounded-lg text-zinc-900 dark:text-[#F4F4F5] focus:outline-none focus:border-emerald-600 dark:focus:border-[#10B981]"
           >
             {INITIAL_GHAT_STRETCHES.map((ghat) => (
@@ -220,7 +336,13 @@ export const ReportPollutionView: React.FC<ReportPollutionViewProps> = ({
             <select
               id="issue-select"
               value={issueType}
-              onChange={(e) => setIssueType(e.target.value as IssueType)}
+              onChange={(e) => {
+                setIssueType(e.target.value as IssueType);
+                if (wasteScan && !wasteScan.isPolluted) {
+                  setWasteScan(null);
+                  setFilterAlert(null);
+                }
+              }}
               className="w-full px-3 py-2 text-xs bg-zinc-50 dark:bg-[#09090B] border border-zinc-200 dark:border-[#27272A] rounded-lg text-zinc-900 dark:text-[#F4F4F5] focus:outline-none focus:border-emerald-600 dark:focus:border-[#10B981]"
             >
               {ISSUE_TYPES.map((type) => (
@@ -262,15 +384,52 @@ export const ReportPollutionView: React.FC<ReportPollutionViewProps> = ({
           </label>
           <textarea
             id="notes-textarea"
-            required={!wasteScan}
+            required={!wasteScan?.isPolluted}
             maxLength={2000}
             rows={4}
             value={notes}
-            onChange={(e) => setNotes(e.target.value)}
+            onChange={(e) => {
+              setNotes(e.target.value);
+              if (wasteScan && !wasteScan.isPolluted) {
+                setWasteScan(null);
+                setFilterAlert(null);
+              }
+            }}
             placeholder={t.report.notesPlaceholder}
             className="w-full px-3 py-2 text-xs bg-zinc-50 dark:bg-[#09090B] border border-zinc-200 dark:border-[#27272A] rounded-lg text-zinc-900 dark:text-[#F4F4F5] placeholder-zinc-400 dark:placeholder-[#71717A] focus:outline-none focus:border-emerald-600 dark:focus:border-[#10B981] resize-none"
           />
         </div>
+
+        {modelBusyAlert && (
+          <div
+            role="status"
+            className="px-3.5 py-3 text-xs bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 text-amber-800 dark:text-amber-200 rounded-lg space-y-2.5"
+          >
+            <p className="leading-relaxed">{modelBusyAlert}</p>
+            <button
+              type="button"
+              onClick={handleLocalFallbackSubmit}
+              className="px-3 py-1.5 text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white rounded-md transition-colors cursor-pointer"
+            >
+              Verify with Local Visual Analyzer & Submit
+            </button>
+          </div>
+        )}
+
+        {filterAlert && (
+          <div
+            role="alert"
+            className="px-3.5 py-3 text-xs bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/70 text-red-800 dark:text-red-200 rounded-lg space-y-1"
+          >
+            {isCleanRejected && (
+              <div className="font-semibold inline-flex items-center gap-1.5">
+                <ShieldX className="w-4 h-4 shrink-0" />
+                <span>{t.report.aiRejectedTitle}</span>
+              </div>
+            )}
+            <p className="leading-relaxed">{filterAlert}</p>
+          </div>
+        )}
 
         {submittedNotice && (
           <div
@@ -283,13 +442,31 @@ export const ReportPollutionView: React.FC<ReportPollutionViewProps> = ({
 
         <button
           type="submit"
-          disabled={submitting}
-          className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 dark:bg-[#10B981] dark:hover:bg-[#059669] text-white dark:text-[#09090B] rounded-lg transition-colors cursor-pointer"
+          disabled={submitting || isCleanRejected}
+          className={`w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg transition-colors ${
+            isCleanRejected
+              ? 'bg-red-100 dark:bg-red-950/50 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-900/70 cursor-not-allowed'
+              : 'bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 dark:bg-[#10B981] dark:hover:bg-[#059669] text-white dark:text-[#09090B] cursor-pointer'
+          }`}
         >
-          <Send className="w-3.5 h-3.5" />
-          <span>
-            {evidence ? t.report.submitWithPhoto : t.report.submitDefault}
-          </span>
+          {submitting ? (
+            <>
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <span>{t.report.verifyingBeforeSubmit}</span>
+            </>
+          ) : isCleanRejected ? (
+            <>
+              <ShieldX className="w-3.5 h-3.5" />
+              <span>{t.report.aiRejectedTitle}</span>
+            </>
+          ) : (
+            <>
+              <Send className="w-3.5 h-3.5" />
+              <span>
+                {evidence ? t.report.submitWithPhoto : t.report.submitDefault}
+              </span>
+            </>
+          )}
         </button>
       </form>
     </div>

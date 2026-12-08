@@ -142,6 +142,15 @@
           "minLength": 1,
           "maxLength": 600
         },
+        "isPolluted": {
+          "type": "boolean",
+          "description": "True only when the AI verifies real river/ghat pollution or waste in the photo; false for clean river photos."
+        },
+        "rejectionReason": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "Explanation shown when the photo depicts clean river water or no visible pollution."
+        },
         "analyzedAt": {
           "type": "string",
           "minLength": 1,
@@ -157,6 +166,7 @@
         "visualCues",
         "recommendedAction",
         "escalationNote",
+        "isPolluted",
         "analyzedAt"
       ]
     },

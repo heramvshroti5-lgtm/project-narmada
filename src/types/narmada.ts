@@ -20,12 +20,14 @@ export type ScanSeverity = 'High' | 'Medium' | 'Low';
 export interface WasteScanResult {
   source: 'gemini-vision' | 'demo-fallback';
   modelLabel: string;
+  isPolluted: boolean;
   wasteType: string;
   severity: ScanSeverity;
   confidencePct: number;
   visualCues: string;
   recommendedAction: string;
   escalationNote: string;
+  rejectionReason?: string;
   analyzedAt: string;
 }
 

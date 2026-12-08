@@ -336,10 +336,17 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
 
                   {selectedReport.wasteScan && (
                     <div className="pt-2 border-t border-zinc-200 dark:border-[#27272A] text-xs space-y-1.5">
-                      <div className="font-semibold text-emerald-700 dark:text-[#10B981]">
-                        {selectedReport.wasteScan.wasteType} (
-                        {selectedReport.wasteScan.severity} ·{' '}
-                        {selectedReport.wasteScan.confidencePct}%)
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="font-semibold text-emerald-700 dark:text-[#10B981]">
+                          {selectedReport.wasteScan.wasteType} (
+                          {selectedReport.wasteScan.severity} ·{' '}
+                          {selectedReport.wasteScan.confidencePct}%)
+                        </div>
+                        {selectedReport.wasteScan.isPolluted && (
+                          <span className="font-mono text-[11px] text-teal-700 dark:text-[#14B8A6]">
+                            AI Verified Polluted
+                          </span>
+                        )}
                       </div>
                       <p className="text-zinc-700 dark:text-[#D4D4D8]">
                         {selectedReport.wasteScan.recommendedAction}
